@@ -31,7 +31,7 @@ describe('GET /api/bff/legend/profile (showcase sync, Legend Pro)', () => {
   it('lights up SHOWCASE for a live Pro owner (unwraps { data: { subscription } })', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(ok({ data: { profile: { owner: 'maya', visibility: 'PUBLIC', showcase: false } } })) // own profile
-      .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'PRO', isActive: true, isExpired: false } } }))    // sub = Pro
+      .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } } }))    // sub = Pro
       .mockResolvedValueOnce(ok({ data: { ok: true } }));                                                          // setShowcase
     const { GET } = await import('@/app/api/bff/legend/profile/route');
     const res  = await GET(makeReq({ tec_user: maya, tec_access_token: 'tok' }));
