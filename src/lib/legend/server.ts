@@ -4,6 +4,7 @@ import {
 import { APP_SOURCE } from '@/lib/app-source';
 import { gatewayFetch } from '@/lib/gateway-fetch';
 import { readProState } from '@/lib/subscription/read-pro-state';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Legend backend access (C-126). Calls the real Legend read-layer
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -13,10 +14,11 @@ import { readProState } from '@/lib/subscription/read-pro-state';
 // server-only (API_GATEWAY_URL) — never shipped to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 // Header set for a user-scoped upstream read (commerce subscription status) — the
@@ -95,11 +97,12 @@ export async function resolveProfile(owner: string | null): Promise<ResolvedProf
 //   'unavailable' → no session / backend down.
 export interface ResolvedOwnProfile { profile: Profile | null; source: 'live' | 'empty' | 'unavailable'; }
 
-export async function resolveOwnProfile(owner: string | null): Promise<ResolvedOwnProfile> {
+export async function resolveOwnProfile(who: VerifiedSession | null): Promise<ResolvedOwnProfile> {
+  const owner = who?.username ?? null;
   if (!GW || !owner) return { profile: null, source: 'unavailable' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/legend/own/${encodeURIComponent(owner)}`, {
-      headers: gwHeaders(), cache: 'no-store',
+      headers: gwHeaders(who), cache: 'no-store',
     });
     if (res.ok) {
       const p = (await res.json().catch(() => ({})))?.data?.profile;
@@ -115,12 +118,13 @@ export async function resolveOwnProfile(owner: string | null): Promise<ResolvedO
 // 404 no profile earned yet · 400 invalid · 503 unreachable).
 export interface VisibilityResult { ok: boolean; status: number; visibility?: Visibility; error?: string }
 
-export async function setVisibility(owner: string | null, visibility: string): Promise<VisibilityResult> {
+export async function setVisibility(who: VerifiedSession | null, visibility: string): Promise<VisibilityResult> {
+  const owner = who?.username ?? null;
   if (!owner) return { ok: false, status: 401, error: 'Sign in to change visibility.' };
   if (!GW)    return { ok: false, status: 503, error: 'Legend is unavailable right now.' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/legend/own/${encodeURIComponent(owner)}/visibility`, {
-      method: 'PATCH', headers: gwHeaders(), body: JSON.stringify({ visibility }), cache: 'no-store',
+      method: 'PATCH', headers: gwHeaders(who), body: JSON.stringify({ visibility }), cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.ok) {
@@ -157,11 +161,12 @@ export async function resolveProStatus(token: string): Promise<boolean> {
 // their LIVE subscription. `owner` is derived from the session by the BFF (P6). Like
 // visibility, the backend never CREATES a profile from this (reputation is earned) →
 // a no-profile owner is a harmless no-op. Best-effort: a failure never blocks the read.
-export async function setShowcase(owner: string | null, on: boolean): Promise<boolean> {
+export async function setShowcase(who: VerifiedSession | null, on: boolean): Promise<boolean> {
+  const owner = who?.username ?? null;
   if (!GW || !owner) return false;
   try {
     const res = await gatewayFetch(`${GW}/api/identity/legend/own/${encodeURIComponent(owner)}/showcase`, {
-      method: 'PATCH', headers: gwHeaders(), body: JSON.stringify({ showcase: on }), cache: 'no-store',
+      method: 'PATCH', headers: { ...gwHeaders(), Authorization: `Bearer ${who?.token}` }, body: JSON.stringify({ showcase: on }), cache: 'no-store',
     });
     return res.ok;
   } catch { return false; }
